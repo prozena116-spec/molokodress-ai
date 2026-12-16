@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="ru">
 <head>
@@ -5,145 +6,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#171717">
 <title>MOLOKODRESS AI</title>
-
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
-
-body{
- margin:0;
- background:#101114;
- color:#f4f4f5;
- font:16px system-ui,-apple-system,Segoe UI,sans-serif
-}
-
-main{
- max-width:850px;
- margin:0 auto;
- min-height:100vh;
- display:flex;
- flex-direction:column;
- padding:20px
-}
-
-header{
- padding:16px 0;
- border-bottom:1px solid #303039
-}
-
+body{margin:0;background:#101114;color:#f4f4f5;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:850px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;padding:20px}
+header{padding:16px 0;border-bottom:1px solid #303039}
 h1{font-size:22px;margin:0}
 header p{color:#a1a1aa;margin:5px 0 0;font-size:13px}
-
-#chat{
- flex:1;
- padding:20px 0;
- display:flex;
- flex-direction:column;
- gap:14px
-}
-
-.msg{
- padding:13px 15px;
- border-radius:14px;
- max-width:90%;
- white-space:pre-wrap;
- line-height:1.45;
- overflow-wrap:anywhere
-}
-
-.user{
- align-self:flex-end;
- background:#34343d
-}
-
-.bot{
- align-self:flex-start;
- background:#202027;
- border:1px solid #34343d
-}
-
-.copy{
- display:block;
- margin-top:9px;
- padding:7px 12px;
- background:#34343d;
- color:#eee;
- font-size:13px;
- border-radius:8px
-}
-
-form{
- display:flex;
- gap:8px;
- padding:12px 0 20px;
- position:sticky;
- bottom:0;
- background:#101114;
- align-items:stretch
-}
-
-textarea{
- flex:1;
- resize:vertical;
- min-height:52px;
- max-height:160px;
- min-width:0;
- background:#202027;
- border:1px solid #444451;
- border-radius:12px;
- color:white;
- padding:13px;
- font:inherit
-}
-
-button{
- border:0;
- border-radius:12px;
- background:#e7e7eb;
- color:#171717;
- font-weight:700;
- padding:0 15px;
- cursor:pointer
-}
-
-button:disabled{
- opacity:.5;
- cursor:default
-}
-
-#mic{
- background:#34343d;
- color:white;
- font-size:20px;
- padding:0 14px
-}
-
+#connections{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.connection{padding:9px 12px;border:1px solid #444451;border-radius:10px;background:#202027;color:#eee;font-size:13px}
+#drive-connect{background:#e7e7eb;color:#171717;font-weight:700;text-decoration:none}
+#drive-status{color:#a1a1aa;font-size:12px;align-self:center}
+#chat{flex:1;padding:20px 0;display:flex;flex-direction:column;gap:14px}
+.msg{padding:13px 15px;border-radius:14px;max-width:90%;white-space:pre-wrap;line-height:1.45;overflow-wrap:anywhere}
+.user{align-self:flex-end;background:#34343d}
+.bot{align-self:flex-start;background:#202027;border:1px solid #34343d}
+.copy{display:block;margin-top:9px;padding:7px 12px;background:#34343d;color:#eee;font-size:13px;border-radius:8px}
+form{display:flex;gap:8px;padding:12px 0 20px;position:sticky;bottom:0;background:#101114;align-items:stretch}
+textarea{flex:1;resize:vertical;min-height:52px;max-height:160px;min-width:0;background:#202027;border:1px solid #444451;border-radius:12px;color:white;padding:13px;font:inherit}
+button{border:0;border-radius:12px;background:#e7e7eb;color:#171717;font-weight:700;padding:0 15px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#mic{background:#34343d;color:white;font-size:20px;padding:0 14px}
 #mic.listening{background:#a83232}
-
 small{color:#a1a1aa}
-
-.voice-options{
- display:flex;
- gap:8px;
- align-items:center;
- margin-bottom:8px;
- color:#a1a1aa;
- font-size:13px
-}
-
-select{
- background:#202027;
- color:white;
- border:1px solid #444451;
- border-radius:8px;
- padding:6px
-}
-
-#voice-status{
- font-size:12px;
- color:#a1a1aa
-}
-
+.voice-options{display:flex;gap:8px;align-items:center;margin-bottom:8px;color:#a1a1aa;font-size:13px}
+select{background:#202027;color:white;border:1px solid #444451;border-radius:8px;padding:6px}
+#voice-status{font-size:12px;color:#a1a1aa}
 @media(max-width:600px){
  main{padding:12px}
  form{gap:6px}
@@ -152,18 +41,22 @@ select{
 }
 </style>
 </head>
-
 <body>
 <main>
-
 <header>
 <h1>MOLOKODRESS AI</h1>
 <p>Gemini • рабочий помощник бренда</p>
+<div id="connections">
+<a id="drive-connect" class="connection" href="/auth/google">Подключить Google Drive</a>
+<span class="connection">Zernio: проверка через чат</span>
+<span class="connection">Buffer: проверка через чат</span>
+<span id="drive-status">Google Drive: проверяем...</span>
+</div>
 </header>
 
 <section id="chat">
 <div class="msg bot">
-Привет! Я MOLOKODRESS AI. Пока подключён базовый режим: могу проверить настройки Zernio и Buffer и показать подключённые аккаунты/каналы. Публикации включим после настройки и проверки API.
+Привет! Я MOLOKODRESS AI. Могу помочь с настройкой рабочих интеграций. Подключение Google Drive пока проверяется.
 </div>
 </section>
 
@@ -182,10 +75,7 @@ select{
 <button id="send" type="submit">Отправить</button>
 </form>
 
-<small>
-Не вставляй API-ключи в чат. Они добавляются только в защищённые Environment Variables на Render.
-</small>
-
+<small>Не вставляй API-ключи и секреты в чат. Добавляй их только в защищённые Environment Variables на Render.</small>
 </main>
 
 <script>
@@ -196,13 +86,14 @@ const btn=document.getElementById('send');
 const mic=document.getElementById('mic');
 const voiceLang=document.getElementById('voice-lang');
 const voiceStatus=document.getElementById('voice-status');
+const driveStatus=document.getElementById('drive-status');
+const driveConnect=document.getElementById('drive-connect');
 
 let history=[];
 
 function add(text,cls){
  const d=document.createElement('div');
  d.className='msg '+cls;
-
  const content=document.createElement('div');
  content.textContent=text;
  d.appendChild(content);
@@ -212,27 +103,38 @@ function add(text,cls){
   copy.className='copy';
   copy.type='button';
   copy.textContent='📋 Копировать';
-
   copy.addEventListener('click',async()=>{
    try{
     await navigator.clipboard.writeText(text);
     copy.textContent='✓ Скопировано';
     setTimeout(()=>copy.textContent='📋 Копировать',1800);
-   }catch(e){
-    copy.textContent='Не удалось скопировать';
-   }
+   }catch(e){copy.textContent='Не удалось скопировать'}
   });
-
   d.appendChild(copy);
  }
-
  chat.appendChild(d);
  d.scrollIntoView({behavior:'smooth',block:'end'});
 }
 
-const SpeechRecognition=
- window.SpeechRecognition||window.webkitSpeechRecognition;
+async function checkDrive(){
+ try{
+  const r=await fetch('/api/drive/status');
+  if(!r.ok)throw new Error('Статус пока недоступен');
+  const data=await r.json();
+  if(data.connected){
+   driveStatus.textContent='Google Drive: подключён';
+   driveConnect.textContent='Google Drive подключён';
+  }else{
+   driveStatus.textContent='Google Drive: не подключён';
+   driveConnect.textContent='Подключить Google Drive';
+  }
+ }catch(e){
+  driveStatus.textContent='Google Drive: ожидает настройки сервера';
+ }
+}
+checkDrive();
 
+const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 let recognition=null;
 let listening=false;
 
@@ -240,14 +142,12 @@ if(SpeechRecognition){
  recognition=new SpeechRecognition();
  recognition.continuous=false;
  recognition.interimResults=true;
-
  recognition.onstart=()=>{
   listening=true;
   mic.classList.add('listening');
   mic.textContent='⏹';
   voiceStatus.textContent='Слушаю...';
  };
-
  recognition.onresult=(event)=>{
   let transcript='';
   for(let i=0;i<event.results.length;i++){
@@ -255,20 +155,15 @@ if(SpeechRecognition){
   }
   input.value=transcript;
  };
-
  recognition.onerror=(event)=>{
   voiceStatus.textContent='Ошибка распознавания: '+event.error;
  };
-
  recognition.onend=()=>{
   listening=false;
   mic.classList.remove('listening');
   mic.textContent='🎙️';
-  if(voiceStatus.textContent==='Слушаю...'){
-   voiceStatus.textContent='Готово';
-  }
+  if(voiceStatus.textContent==='Слушаю...')voiceStatus.textContent='Готово';
  };
-
 }else{
  mic.disabled=true;
  mic.title='Голосовой ввод не поддерживается этим браузером';
@@ -280,34 +175,22 @@ mic.addEventListener('click',()=>{
   voiceStatus.textContent='Попробуй открыть сайт в Chrome';
   return;
  }
-
- if(listening){
-  recognition.stop();
-  return;
- }
-
+ if(listening){recognition.stop();return}
  recognition.lang=voiceLang.value;
  input.value='';
-
- try{
-  recognition.start();
- }catch(e){
-  voiceStatus.textContent='Не удалось запустить микрофон';
- }
+ try{recognition.start()}
+ catch(e){voiceStatus.textContent='Не удалось запустить микрофон'}
 });
 
 form.addEventListener('submit',async e=>{
  e.preventDefault();
-
  const message=input.value.trim();
  if(!message)return;
-
  if(listening)recognition.stop();
 
  add(message,'user');
  history.push({role:'user',text:message});
  input.value='';
-
  btn.disabled=true;
  btn.textContent='...';
 
@@ -315,21 +198,14 @@ form.addEventListener('submit',async e=>{
   const r=await fetch('/api/chat',{
    method:'POST',
    headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({
-    message,
-    history:history.slice(0,-1)
-   })
+   body:JSON.stringify({message,history:history.slice(0,-1)})
   });
-
   const data=await r.json();
   const reply=data.reply||'Нет ответа';
-
   add(reply,'bot');
   history.push({role:'model',text:reply});
-
  }catch(err){
   add('Ошибка соединения: '+err,'bot');
-
  }finally{
   btn.disabled=false;
   btn.textContent='Отправить';
@@ -337,6 +213,6 @@ form.addEventListener('submit',async e=>{
  }
 });
 </script>
-
 </body>
-</html>
+ </html>
+ 
