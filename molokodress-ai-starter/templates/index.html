@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#171717">
+<title>MOLOKODRESS AI</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#101114;color:#f4f4f5;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:850px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;padding:20px}
+header{padding:16px 0;border-bottom:1px solid #303039}h1{font-size:22px;margin:0}header p{color:#a1a1aa;margin:5px 0 0;font-size:13px}
+#chat{flex:1;padding:20px 0;display:flex;flex-direction:column;gap:14px}
+.msg{padding:13px 15px;border-radius:14px;max-width:90%;white-space:pre-wrap;line-height:1.45}
+.user{align-self:flex-end;background:#34343d}.bot{align-self:flex-start;background:#202027;border:1px solid #34343d}
+form{display:flex;gap:10px;padding:12px 0 20px;position:sticky;bottom:0;background:#101114}
+textarea{flex:1;resize:vertical;min-height:52px;max-height:160px;background:#202027;border:1px solid #444451;border-radius:12px;color:white;padding:13px;font:inherit}
+button{border:0;border-radius:12px;background:#e7e7eb;color:#171717;font-weight:700;padding:0 20px;cursor:pointer}
+small{color:#a1a1aa}
+@media(max-width:600px){main{padding:12px}form{gap:7px}button{padding:0 14px}}
+</style>
+</head>
+<body><main>
+<header><h1>MOLOKODRESS AI</h1><p>Gemini • рабочий помощник бренда</p></header>
+<section id="chat">
+<div class="msg bot">Привет! Я MOLOKODRESS AI. Пока подключён базовый режим: могу проверить настройки Zernio и Buffer и показать подключённые аккаунты/каналы. Публикации включим после настройки и проверки API.</div>
+</section>
+<form id="form"><textarea id="message" placeholder="Напиши команду..." required></textarea><button id="send">Отправить</button></form>
+<small>Не вставляй API-ключи в чат. Они добавляются только в защищённые Environment Variables на Render.</small>
+</main>
+<script>
+const chat=document.getElementById('chat'), form=document.getElementById('form'), input=document.getElementById('message'), btn=document.getElementById('send');
+let history=[];
+function add(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;chat.appendChild(d);d.scrollIntoView({behavior:'smooth'});}
+form.addEventListener('submit',async e=>{e.preventDefault();const message=input.value.trim();if(!message)return;add(message,'user');history.push({role:'user',text:message});input.value='';btn.disabled=true;btn.textContent='...';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,history:history.slice(0,-1)})});const data=await r.json();const reply=data.reply||'Нет ответа';add(reply,'bot');history.push({role:'model',text:reply});}catch(err){add('Ошибка соединения: '+err,'bot')}finally{btn.disabled=false;btn.textContent='Отправить';input.focus();}});
+</script></body></html>
