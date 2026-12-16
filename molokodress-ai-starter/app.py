@@ -1,15 +1,17 @@
-
+?variant="standard" id="83621" title="Полный исправленный app.py"}
+```python
 import os
 import json
 import tempfile
 import httpx
+import logging
 
 from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from google import genai
 from google.genai import types
@@ -19,17 +21,40 @@ from google.auth.transport.requests import Request as GoogleRequest
 from googleapiclient.discovery import build
 
 
+# -------------------------
+# LOGGING
+# -------------------------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+)
+
+logger = logging.getLogger("molokodress-ai")
+
+
+# -------------------------
+# APPLICATION
+# -------------------------
+
 app = FastAPI(title="MOLOKODRESS AI")
 templates = Jinja2Templates(directory="templates")
 
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("SESSION_SECRET", "temporary-session-secret-change-me"),
+    secret_key=os.getenv(
+        "SESSION_SECRET",
+        "temporary-session-secret-change-me"
+    ),
     same_site="lax",
     https_only=True
 )
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL = os.getenv(
+    "GEMINI_MODEL",
+    "gemini-3.5-flash-lite"
+)
+
 ZERNIO_BASE = "https://zernio.com/api/v1"
 BUFFER_URL = "https://api.buffer.com"
 
@@ -40,6 +65,7 @@ GOOGLE_SCOPES = [
 TOKEN_PATH = Path(
     os.getenv("GOOGLE_TOKEN_PATH", "/tmp/google_token.json")
 )
+
 
 SYSTEM_INSTRUCTION = """
 Ты — MOLOKODRESS AI, резервный рабочий помощник бренда MOLOKODRESS.
@@ -126,7 +152,9 @@ def create_google_flow(state=None):
     redirect_uri = os.getenv("GOOGLE_REDIRECT_URI")
 
     if not all([client_id, client_secret, redirect_uri]):
-        raise RuntimeError("Google OAuth не настроен в Render Environment.")
+        raise RuntimeError(
+            "Google OAuth не настроен в Render Environment."
+        )
 
     client_config = {
         "web": {
@@ -143,6 +171,7 @@ def create_google_flow(state=None):
         scopes=GOOGLE_SCOPES,
         state=state
     )
+
     flow.redirect_uri = redirect_uri
     return flow
 
@@ -182,6 +211,7 @@ def load_google_credentials():
         return credentials
 
     except Exception:
+        logger.exception("GOOGLE CREDENTIALS ERROR")
         return None
 
 
@@ -204,6 +234,7 @@ async def google_auth(request: Request):
 
     try:
         flow = create_google_flow()
+
         authorization_url, state = flow.authorization_url(
             access_type="offline",
             include_granted_scopes="true",
@@ -211,9 +242,12 @@ async def google_auth(request: Request):
         )
 
         request.session["google_oauth_state"] = state
+
         return RedirectResponse(authorization_url)
 
     except Exception:
+        logger.exception("GOOGLE AUTH START ERROR")
+
         return HTMLResponse(
             "Не удалось начать авторизацию Google. Проверь настройки OAuth.",
             status_code=500
@@ -225,8 +259,13 @@ async def google_callback(request: Request):
     expected_state = request.session.get("google_oauth_state")
     received_state = request.query_params.get("state")
 
-    if not expected_state or not received_state or expected_state != received_state:
+    if (
+        not expected_state
+        or not received_state
+        or expected_state != received_state
+    ):
         request.session.pop("google_oauth_state", None)
+
         return HTMLResponse(
             "Ошибка проверки OAuth state. Начни подключение заново.",
             status_code=400
@@ -242,7 +281,10 @@ async def google_callback(request: Request):
 
     try:
         flow = create_google_flow(state=expected_state)
-        flow.fetch_token(authorization_response=str(request.url))
+
+        flow.fetch_token(
+            authorization_response=str(request.url)
+        )
 
         credentials = flow.credentials
         save_google_credentials(credentials)
@@ -250,6 +292,8 @@ async def google_callback(request: Request):
         return RedirectResponse("/", status_code=303)
 
     except Exception:
+        logger.exception("GOOGLE CALLBACK ERROR")
+
         return HTMLResponse(
             "Не удалось завершить авторизацию Google. Проверь redirect URI и настройки OAuth.",
             status_code=500
@@ -271,6 +315,7 @@ async def google_drive_status():
 
     try:
         service = get_drive_service(credentials)
+
         service.files().list(
             pageSize=1,
             fields="files(id)"
@@ -279,6 +324,8 @@ async def google_drive_status():
         return {"connected": True}
 
     except Exception:
+        logger.exception("GOOGLE DRIVE STATUS ERROR")
+
         return {
             "connected": False,
             "error": "Google Drive не подтвердил доступ. Возможно, требуется повторная авторизация."
@@ -301,8 +348,11 @@ async def zernio_get(path: str):
     async with httpx.AsyncClient(timeout=25) as client:
         response = await client.get(
             f"{ZERNIO_BASE}{path}",
-            headers={"Authorization": f"Bearer {key}"}
+            headers={
+                "Authorization": f"Bearer {key}"
+            }
         )
+
         response.raise_for_status()
         return response.json()
 
@@ -325,6 +375,7 @@ async def buffer_graphql(query: str):
             },
             json={"query": query}
         )
+
         response.raise_for_status()
         data = response.json()
 
@@ -399,6 +450,7 @@ TOOL_DECLARATIONS = [
     )
 ]
 
+
 FUNCTIONS = {
     "check_connections": check_connections,
     "get_zernio_accounts": get_zernio_accounts,
@@ -408,7 +460,7 @@ FUNCTIONS = {
 
 class ChatBody(BaseModel):
     message: str
-    history: list = []
+    history: list = Field(default_factory=list)
 
 
 # -------------------------
@@ -431,18 +483,32 @@ async def health():
     }
 
 
+# -------------------------
+# CHAT
+# -------------------------
+
 @app.post("/api/chat")
 async def chat(body: ChatBody):
     api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
+        logger.error("GEMINI_API_KEY IS NOT CONFIGURED")
+
         return JSONResponse(
-            {"reply": "Не настроен GEMINI_API_KEY в Render → Environment."},
+            {
+                "reply": "Не настроен GEMINI_API_KEY в Render → Environment."
+            },
             status_code=503
         )
 
     try:
+        logger.info(
+            "Gemini request started. Model: %s",
+            GEMINI_MODEL
+        )
+
         client = genai.Client(api_key=api_key)
+
         contents = []
 
         for item in body.history[-12:]:
@@ -453,14 +519,18 @@ async def chat(body: ChatBody):
                 contents.append(
                     types.Content(
                         role=role,
-                        parts=[types.Part(text=text)]
+                        parts=[
+                            types.Part(text=text)
+                        ]
                     )
                 )
 
         contents.append(
             types.Content(
                 role="user",
-                parts=[types.Part(text=body.message)]
+                parts=[
+                    types.Part(text=body.message)
+                ]
             )
         )
 
@@ -485,11 +555,19 @@ async def chat(body: ChatBody):
                 function = FUNCTIONS.get(call.name)
 
                 if not function:
-                    result = {"error": "Инструмент недоступен"}
+                    result = {
+                        "error": "Инструмент недоступен"
+                    }
                 else:
                     try:
                         result = await function()
+
                     except Exception:
+                        logger.exception(
+                            "FUNCTION EXECUTION ERROR: %s",
+                            call.name
+                        )
+
                         result = {
                             "error": "Не удалось получить ответ от сервиса."
                         }
@@ -521,13 +599,21 @@ async def chat(body: ChatBody):
                 "Сервисы ответили, но Gemini не сформировал текст."
             }
 
+        logger.info("Gemini request completed successfully")
+
         return {
-            "reply": response.text or "Не удалось получить текстовый ответ."
+            "reply": response.text or
+            "Не удалось получить текстовый ответ."
         }
 
-    except Exception:
+    except Exception as e:
+        logger.exception("GEMINI API ERROR")
+
         return JSONResponse(
-            {"reply": "Ошибка Gemini/API. Проверь настройки сервиса и модель."},
+            {
+                "reply": "Ошибка Gemini/API.",
+                "error": str(e)[:1000]
+            },
             status_code=500
-          )
-          
+        )
+```
