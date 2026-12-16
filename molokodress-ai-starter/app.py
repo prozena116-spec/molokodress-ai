@@ -2,7 +2,9 @@ import os
 import json
 import tempfile
 import logging
-import re
+import secrets
+import hashlib
+import base64
 from pathlib import Path
 
 import httpx
@@ -37,14 +39,17 @@ app = FastAPI(title="MOLOKODRESS AI")
 
 templates = Jinja2Templates(directory="templates")
 
+SESSION_SECRET = os.getenv("SESSION_SECRET")
+
+if not SESSION_SECRET:
+    logger.warning("SESSION_SECRET is not configured")
+
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv(
-        "SESSION_SECRET",
-        "temporary-session-secret-change-me"
-    ),
+    secret_key=SESSION_SECRET or secrets.token_urlsafe(48),
     same_site="lax",
-    https_only=True
+    https_only=True,
+    max_age=3600
 )
 
 
@@ -77,7 +82,7 @@ TOKEN_PATH = Path(
 # =========================================================
 
 SYSTEM_INSTRUCTION = """
-Ты — MOLOKODRESS AI, резервный рабочий помощник бренда MOLOKODRESS.
+Ты — MOLOKODRESS AI, рабочий помощник бренда MOLOKODRESS.
 
 ЯЗЫК:
 Общайся на русском, если пользователь не попросил другой язык.
@@ -151,7 +156,7 @@ Google Drive работает только в режиме чтения.
 ВАЖНО:
 Если в сообщении передан результат проверки интеграций,
 используй именно эти данные.
-Не придумывай статусы и аккаунты.
+Не придумывай результаты.
 Если данные не переданы, не утверждай,
 что проверка уже выполнена.
 
@@ -176,17 +181,13 @@ def google_oauth_configured():
     ])
 
 
-def create_google_flow(state=None):
+def create_google_flow(state=None, code_verifier=None):
 
     client_id = os.getenv("GOOGLE_DRIVE_CLIENT_ID")
     client_secret = os.getenv("GOOGLE_DRIVE_CLIENT_SECRET")
     redirect_uri = os.getenv("GOOGLE_REDIRECT_URI")
 
-    if not all([
-        client_id,
-        client_secret,
-        redirect_uri
-    ]):
+    if not all([client_id, client_secret, redirect_uri]):
         raise RuntimeError(
             "Google OAuth не настроен в Render Environment."
         )
@@ -204,12 +205,18 @@ def create_google_flow(state=None):
     flow = Flow.from_client_config(
         client_config,
         scopes=GOOGLE_SCOPES,
-        state=state
+        state=state,
+        code_verifier=code_verifier
     )
 
     flow.redirect_uri = redirect_uri
 
     return flow
+
+
+def generate_code_verifier():
+
+    return secrets.token_urlsafe(64)
 
 
 def save_google_credentials(credentials):
@@ -229,10 +236,7 @@ def save_google_credentials(credentials):
         file.write(credentials.to_json())
         temp_name = file.name
 
-    os.replace(
-        temp_name,
-        TOKEN_PATH
-    )
+    os.replace(temp_name, TOKEN_PATH)
 
 
 def load_google_credentials():
@@ -249,9 +253,7 @@ def load_google_credentials():
 
         if credentials.expired and credentials.refresh_token:
 
-            credentials.refresh(
-                GoogleRequest()
-            )
+            credentials.refresh(GoogleRequest())
 
             save_google_credentials(credentials)
 
@@ -262,9 +264,7 @@ def load_google_credentials():
 
     except Exception:
 
-        logger.exception(
-            "GOOGLE CREDENTIALS ERROR"
-        )
+        logger.exception("GOOGLE CREDENTIALS ERROR")
 
         return None
 
@@ -279,6 +279,10 @@ def get_drive_service(credentials):
     )
 
 
+# =========================================================
+# GOOGLE AUTH START
+# =========================================================
+
 @app.get("/auth/google")
 async def google_auth(request: Request):
 
@@ -291,7 +295,12 @@ async def google_auth(request: Request):
 
     try:
 
-        flow = create_google_flow()
+        # Создаём отдельный PKCE verifier для этой авторизации.
+        code_verifier = generate_code_verifier()
+
+        flow = create_google_flow(
+            code_verifier=code_verifier
+        )
 
         authorization_url, state = flow.authorization_url(
             access_type="offline",
@@ -299,23 +308,30 @@ async def google_auth(request: Request):
             prompt="consent"
         )
 
+        # Сохраняем оба значения в серверной сессии.
         request.session["google_oauth_state"] = state
+        request.session["google_code_verifier"] = code_verifier
+
+        logger.info("GOOGLE OAUTH STARTED")
 
         return RedirectResponse(
-            authorization_url
+            authorization_url,
+            status_code=307
         )
 
     except Exception:
 
-        logger.exception(
-            "GOOGLE AUTH START ERROR"
-        )
+        logger.exception("GOOGLE AUTH START ERROR")
 
         return HTMLResponse(
             "Не удалось начать авторизацию Google.",
             status_code=500
         )
 
+
+# =========================================================
+# GOOGLE AUTH CALLBACK
+# =========================================================
 
 @app.get("/auth/google/callback")
 async def google_callback(request: Request):
@@ -328,24 +344,43 @@ async def google_callback(request: Request):
         "state"
     )
 
+    code_verifier = request.session.get(
+        "google_code_verifier"
+    )
+
     if not expected_state or expected_state != received_state:
 
-        request.session.pop(
-            "google_oauth_state",
-            None
-        )
+        logger.error("GOOGLE OAUTH STATE MISMATCH")
+
+        request.session.pop("google_oauth_state", None)
+        request.session.pop("google_code_verifier", None)
 
         return HTMLResponse(
             "Ошибка проверки OAuth state. Начни подключение заново.",
             status_code=400
         )
 
-    request.session.pop(
-        "google_oauth_state",
-        None
-    )
+    if not code_verifier:
+
+        logger.error("GOOGLE OAUTH CODE VERIFIER MISSING")
+
+        request.session.pop("google_oauth_state", None)
+        request.session.pop("google_code_verifier", None)
+
+        return HTMLResponse(
+            "Сессия авторизации устарела. Начни подключение Google Drive заново.",
+            status_code=400
+        )
 
     if request.query_params.get("error"):
+
+        logger.error(
+            "GOOGLE OAUTH ERROR: %s",
+            request.query_params.get("error")
+        )
+
+        request.session.pop("google_oauth_state", None)
+        request.session.pop("google_code_verifier", None)
 
         return HTMLResponse(
             "Google не завершил авторизацию.",
@@ -355,16 +390,25 @@ async def google_callback(request: Request):
     try:
 
         flow = create_google_flow(
-            state=expected_state
+            state=expected_state,
+            code_verifier=code_verifier
         )
 
+        # Передаём сохранённый PKCE verifier
+        # обратно в OAuth flow.
         flow.fetch_token(
             authorization_response=str(request.url)
         )
 
-        save_google_credentials(
-            flow.credentials
-        )
+        credentials = flow.credentials
+
+        save_google_credentials(credentials)
+
+        # Удаляем временные данные только после успеха.
+        request.session.pop("google_oauth_state", None)
+        request.session.pop("google_code_verifier", None)
+
+        logger.info("GOOGLE OAUTH COMPLETED SUCCESSFULLY")
 
         return RedirectResponse(
             "/",
@@ -373,15 +417,20 @@ async def google_callback(request: Request):
 
     except Exception:
 
-        logger.exception(
-            "GOOGLE CALLBACK ERROR"
-        )
+        logger.exception("GOOGLE CALLBACK ERROR")
+
+        request.session.pop("google_oauth_state", None)
+        request.session.pop("google_code_verifier", None)
 
         return HTMLResponse(
-            "Не удалось завершить авторизацию Google.",
+            "Не удалось завершить авторизацию Google. Проверь Render Logs.",
             status_code=500
         )
 
+
+# =========================================================
+# GOOGLE DRIVE STATUS
+# =========================================================
 
 @app.get("/api/drive/status")
 async def google_drive_status():
@@ -403,9 +452,7 @@ async def google_drive_status():
 
     try:
 
-        service = get_drive_service(
-            credentials
-        )
+        service = get_drive_service(credentials)
 
         service.files().list(
             pageSize=1,
@@ -418,9 +465,7 @@ async def google_drive_status():
 
     except Exception:
 
-        logger.exception(
-            "GOOGLE DRIVE STATUS ERROR"
-        )
+        logger.exception("GOOGLE DRIVE STATUS ERROR")
 
         return {
             "connected": False,
@@ -459,9 +504,7 @@ async def zernio_get(path: str):
 
 async def get_zernio_accounts():
 
-    return await zernio_get(
-        "/accounts"
-    )
+    return await zernio_get("/accounts")
 
 
 # =========================================================
@@ -502,10 +545,7 @@ async def buffer_graphql(query: str):
                 "error": data["errors"]
             }
 
-        return data.get(
-            "data",
-            data
-        )
+        return data.get("data", data)
 
 
 async def get_buffer_channels():
@@ -537,19 +577,10 @@ async def check_connections():
     drive_status = await google_drive_status()
 
     return {
-        "gemini": bool(
-            os.getenv("GEMINI_API_KEY")
-        ),
-        "zernio": bool(
-            os.getenv("ZERNIO_API_KEY")
-        ),
-        "buffer": bool(
-            os.getenv("BUFFER_API_KEY")
-        ),
-        "google_drive": drive_status.get(
-            "connected",
-            False
-        )
+        "gemini": bool(os.getenv("GEMINI_API_KEY")),
+        "zernio": bool(os.getenv("ZERNIO_API_KEY")),
+        "buffer": bool(os.getenv("BUFFER_API_KEY")),
+        "google_drive": drive_status.get("connected", False)
     }
 
 
@@ -594,27 +625,17 @@ async def get_requested_data(message: str):
 
     if any(word in text for word in connection_words):
 
-        logger.info(
-            "Running server-side connection check"
-        )
-
         try:
 
             result["connections"] = await check_connections()
 
         except Exception as error:
 
-            logger.exception(
-                "CONNECTION CHECK ERROR"
-            )
+            logger.exception("CONNECTION CHECK ERROR")
 
             result["connections_error"] = str(error)[:500]
 
     if any(word in text for word in account_words):
-
-        logger.info(
-            "Running Zernio accounts check"
-        )
 
         try:
 
@@ -622,17 +643,11 @@ async def get_requested_data(message: str):
 
         except Exception as error:
 
-            logger.exception(
-                "ZERNIO ACCOUNTS ERROR"
-            )
+            logger.exception("ZERNIO ACCOUNTS ERROR")
 
             result["zernio_accounts_error"] = str(error)[:500]
 
     if any(word in text for word in buffer_words):
-
-        logger.info(
-            "Running Buffer channels check"
-        )
 
         try:
 
@@ -640,9 +655,7 @@ async def get_requested_data(message: str):
 
         except Exception as error:
 
-            logger.exception(
-                "BUFFER CHANNELS ERROR"
-            )
+            logger.exception("BUFFER CHANNELS ERROR")
 
             result["buffer_channels_error"] = str(error)[:500]
 
@@ -672,7 +685,6 @@ def build_chat_contents(history, message, integration_data):
             continue
 
         role = item.get("role")
-
         message_text = item.get("text", "")
 
         if role in ("user", "model") and message_text:
@@ -691,16 +703,13 @@ def build_chat_contents(history, message, integration_data):
     if integration_data:
 
         current_message += (
-
             "\n\n[РЕЗУЛЬТАТЫ РЕАЛЬНОЙ ПРОВЕРКИ ИНТЕГРАЦИЙ]\n"
-
             + json.dumps(
                 integration_data,
                 ensure_ascii=False,
                 indent=2,
                 default=str
             )
-
             + "\n\nИспользуй эти данные в ответе. "
             "Не выдумывай результаты."
         )
@@ -748,9 +757,7 @@ async def health():
 @app.post("/api/chat")
 async def chat(body: ChatBody):
 
-    api_key = os.getenv(
-        "GEMINI_API_KEY"
-    )
+    api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
 
@@ -772,28 +779,19 @@ async def chat(body: ChatBody):
             GEMINI_MODEL
         )
 
-        # 1. Выполняем нужные проверки на сервере.
-        # Gemini больше не вызывает функции самостоятельно.
-
         integration_data = await get_requested_data(
             body.message
         )
 
-        # 2. Создаём Gemini client.
-
         client = genai.Client(
             api_key=api_key
         )
-
-        # 3. Формируем обычную текстовую историю.
 
         contents = build_chat_contents(
             body.history,
             body.message,
             integration_data
         )
-
-        # 4. Отправляем запрос Gemini без Function Calling.
 
         response = client.models.generate_content(
             model=GEMINI_MODEL,
@@ -813,9 +811,7 @@ async def chat(body: ChatBody):
                 "но не сформировал текстовый ответ."
             )
 
-        logger.info(
-            "Gemini request completed successfully"
-        )
+        logger.info("Gemini request completed successfully")
 
         return {
             "reply": answer
@@ -823,16 +819,12 @@ async def chat(body: ChatBody):
 
     except Exception as error:
 
-        logger.exception(
-            "GEMINI API ERROR"
-        )
-
-        error_text = str(error)
+        logger.exception("GEMINI API ERROR")
 
         return JSONResponse(
             {
                 "reply": "Ошибка Gemini/API.",
-                "error": error_text[:1000]
+                "error": str(error)[:1000]
             },
             status_code=500
         )
