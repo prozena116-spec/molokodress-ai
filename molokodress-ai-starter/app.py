@@ -1,12 +1,10 @@
-?variant="standard" id="83621" title="Полный исправленный app.py"}
-```python
 import os
 import json
 import tempfile
-import httpx
 import logging
-
 from pathlib import Path
+
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -21,40 +19,22 @@ from google.auth.transport.requests import Request as GoogleRequest
 from googleapiclient.discovery import build
 
 
-# -------------------------
 # LOGGING
-# -------------------------
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("molokodress")
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-)
-
-logger = logging.getLogger("molokodress-ai")
-
-
-# -------------------------
-# APPLICATION
-# -------------------------
 
 app = FastAPI(title="MOLOKODRESS AI")
 templates = Jinja2Templates(directory="templates")
 
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv(
-        "SESSION_SECRET",
-        "temporary-session-secret-change-me"
-    ),
+    secret_key=os.getenv("SESSION_SECRET", "temporary-session-secret-change-me"),
     same_site="lax",
     https_only=True
 )
 
-GEMINI_MODEL = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-3.5-flash-lite"
-)
-
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 ZERNIO_BASE = "https://zernio.com/api/v1"
 BUFFER_URL = "https://api.buffer.com"
 
@@ -69,52 +49,51 @@ TOKEN_PATH = Path(
 
 SYSTEM_INSTRUCTION = """
 Ты — MOLOKODRESS AI, резервный рабочий помощник бренда MOLOKODRESS.
+
 Общайся на русском, если пользователь не попросил другой язык.
 Готовые публикационные тексты создавай на украинском.
 
-ЦЕЛЬ
+ЦЕЛЬ:
 Помогать вести контент Threads, TikTok, YouTube Shorts и Pinterest.
-Claude может быть основным помощником, Gemini — резервным.
-Не утверждай, что видишь историю Claude.
 
-ТОН
+ТОН:
 Пиши живо, тепло, естественно и коротко.
 Цель контента — продажи и вовлечение.
-Не выдумывай цены, скидки, наличие, отзывы, характеристики и обещания.
+Не выдумывай цены, скидки, наличие, отзывы и характеристики.
 Не используй давление, манипуляции, пошлость или сексуализацию.
 
-ИНСТРУМЕНТЫ
+ИНСТРУМЕНТЫ:
 - Zernio: Threads и TikTok.
 - Buffer: YouTube Shorts и Pinterest.
 - Google Drive: исходные фото и видео.
 
-КОМАНДЫ
+КОМАНДЫ:
 «Опубликуй N» означает немедленную публикацию только при прямой команде.
 «Запланируй N» означает планирование, а не немедленную публикацию.
 Не задавай повторных вопросов, если платформа, действие и количество ясны.
 Не сообщай об успехе без подтверждения API.
 
-РАСПИСАНИЕ
-Threads — ориентир 10 постов в день с интервалом около часа.
-TikTok — ориентир 3 публикации в день: 12:00, 16:00, 20:00.
+РАСПИСАНИЕ:
+Threads — ориентир 10 постов в день.
+TikTok — ориентир 3 публикации в день.
 YouTube Shorts и Pinterest — через Buffer.
 Pinterest может использовать фото и видео после проверки совместимости.
 Привязка Shorts к большому видео — отдельная будущая задача.
 
-GOOGLE DRIVE
+GOOGLE DRIVE:
 Исходники Threads и Pinterest: «moloko treds new».
 Исходники TikTok и Shorts: «moloko tiktok new».
+
 Архив Threads и Pinterest:
 https://drive.google.com/drive/folders/1Lp89xY1nk_Yr9RxOm9QL7V_6KgLtFR89
+
 Архив TikTok и Shorts:
 https://drive.google.com/drive/folders/19dH_7EYuj6i4ffaaHQ-Y2SIgPUd4JCo4
 
 Не используй повторно опубликованные или зарезервированные файлы.
-После планирования резервируй файл, но не архивируй.
 Архивируй только после подтверждённой публикации.
-Не перемещай файл при ошибке публикации.
 
-ТЕКУЩИЕ ВОЗМОЖНОСТИ
+ТЕКУЩИЕ ВОЗМОЖНОСТИ:
 Сейчас доступны:
 1. Проверка настроек интеграций.
 2. Чтение аккаунтов Zernio.
@@ -126,16 +105,14 @@ Google Drive пока работает только в режиме чтения
 архивирование, публикации и планирование через API ещё не реализованы.
 Не имитируй эти действия.
 
-БЕЗОПАСНОСТЬ
+БЕЗОПАСНОСТЬ:
 Не проси API-ключи, пароли и секреты в чате.
 Секреты хранятся только в Environment Variables Render.
 Не раскрывай секреты и токены.
 """
 
 
-# -------------------------
-# GOOGLE DRIVE OAUTH
-# -------------------------
+# GOOGLE DRIVE
 
 def google_oauth_configured():
     return all([
@@ -152,9 +129,7 @@ def create_google_flow(state=None):
     redirect_uri = os.getenv("GOOGLE_REDIRECT_URI")
 
     if not all([client_id, client_secret, redirect_uri]):
-        raise RuntimeError(
-            "Google OAuth не настроен в Render Environment."
-        )
+        raise RuntimeError("Google OAuth не настроен в Render Environment.")
 
     client_config = {
         "web": {
@@ -242,14 +217,12 @@ async def google_auth(request: Request):
         )
 
         request.session["google_oauth_state"] = state
-
         return RedirectResponse(authorization_url)
 
     except Exception:
         logger.exception("GOOGLE AUTH START ERROR")
-
         return HTMLResponse(
-            "Не удалось начать авторизацию Google. Проверь настройки OAuth.",
+            "Не удалось начать авторизацию Google.",
             status_code=500
         )
 
@@ -259,13 +232,8 @@ async def google_callback(request: Request):
     expected_state = request.session.get("google_oauth_state")
     received_state = request.query_params.get("state")
 
-    if (
-        not expected_state
-        or not received_state
-        or expected_state != received_state
-    ):
+    if not expected_state or expected_state != received_state:
         request.session.pop("google_oauth_state", None)
-
         return HTMLResponse(
             "Ошибка проверки OAuth state. Начни подключение заново.",
             status_code=400
@@ -275,27 +243,21 @@ async def google_callback(request: Request):
 
     if request.query_params.get("error"):
         return HTMLResponse(
-            "Google не завершил авторизацию. Попробуй подключить аккаунт снова.",
+            "Google не завершил авторизацию.",
             status_code=400
         )
 
     try:
         flow = create_google_flow(state=expected_state)
+        flow.fetch_token(authorization_response=str(request.url))
 
-        flow.fetch_token(
-            authorization_response=str(request.url)
-        )
-
-        credentials = flow.credentials
-        save_google_credentials(credentials)
-
+        save_google_credentials(flow.credentials)
         return RedirectResponse("/", status_code=303)
 
     except Exception:
         logger.exception("GOOGLE CALLBACK ERROR")
-
         return HTMLResponse(
-            "Не удалось завершить авторизацию Google. Проверь redirect URI и настройки OAuth.",
+            "Не удалось завершить авторизацию Google.",
             status_code=500
         )
 
@@ -325,16 +287,13 @@ async def google_drive_status():
 
     except Exception:
         logger.exception("GOOGLE DRIVE STATUS ERROR")
-
         return {
             "connected": False,
-            "error": "Google Drive не подтвердил доступ. Возможно, требуется повторная авторизация."
+            "error": "Google Drive не подтвердил доступ."
         }
 
 
-# -------------------------
 # ZERNIO И BUFFER
-# -------------------------
 
 async def zernio_get(path: str):
     key = os.getenv("ZERNIO_API_KEY")
@@ -348,9 +307,7 @@ async def zernio_get(path: str):
     async with httpx.AsyncClient(timeout=25) as client:
         response = await client.get(
             f"{ZERNIO_BASE}{path}",
-            headers={
-                "Authorization": f"Bearer {key}"
-            }
+            headers={"Authorization": f"Bearer {key}"}
         )
 
         response.raise_for_status()
@@ -402,26 +359,24 @@ async def get_zernio_accounts():
 
 async def get_buffer_channels():
     return await buffer_graphql("""
-      query GetChannels {
-        account {
-          organizations {
-            id
-            name
-            channels {
-              id
-              name
-              service
-              type
+        query GetChannels {
+            account {
+                organizations {
+                    id
+                    name
+                    channels {
+                        id
+                        name
+                        service
+                        type
+                    }
+                }
             }
-          }
         }
-      }
     """)
 
 
-# -------------------------
 # GEMINI FUNCTIONS
-# -------------------------
 
 TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
@@ -463,9 +418,7 @@ class ChatBody(BaseModel):
     history: list = Field(default_factory=list)
 
 
-# -------------------------
 # WEB ROUTES
-# -------------------------
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
@@ -483,54 +436,41 @@ async def health():
     }
 
 
-# -------------------------
-# CHAT
-# -------------------------
-
 @app.post("/api/chat")
 async def chat(body: ChatBody):
     api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
-        logger.error("GEMINI_API_KEY IS NOT CONFIGURED")
-
         return JSONResponse(
             {
-                "reply": "Не настроен GEMINI_API_KEY в Render → Environment."
+                "reply": "Не настроен GEMINI_API_KEY в Render → Environment.",
+                "error": "GEMINI_API_KEY is missing"
             },
             status_code=503
         )
 
     try:
-        logger.info(
-            "Gemini request started. Model: %s",
-            GEMINI_MODEL
-        )
+        logger.info("Gemini request started. Model: %s", GEMINI_MODEL)
 
         client = genai.Client(api_key=api_key)
-
         contents = []
 
         for item in body.history[-12:]:
             role = item.get("role")
-            text = item.get("text", "")
+            message_text = item.get("text", "")
 
-            if role in ("user", "model") and text:
+            if role in ("user", "model") and message_text:
                 contents.append(
                     types.Content(
                         role=role,
-                        parts=[
-                            types.Part(text=text)
-                        ]
+                        parts=[types.Part(text=message_text)]
                     )
                 )
 
         contents.append(
             types.Content(
                 role="user",
-                parts=[
-                    types.Part(text=body.message)
-                ]
+                parts=[types.Part(text=body.message)]
             )
         )
 
@@ -555,21 +495,17 @@ async def chat(body: ChatBody):
                 function = FUNCTIONS.get(call.name)
 
                 if not function:
-                    result = {
-                        "error": "Инструмент недоступен"
-                    }
+                    result = {"error": "Инструмент недоступен"}
                 else:
                     try:
                         result = await function()
-
-                    except Exception:
+                    except Exception as tool_error:
                         logger.exception(
-                            "FUNCTION EXECUTION ERROR: %s",
+                            "TOOL ERROR: %s",
                             call.name
                         )
-
                         result = {
-                            "error": "Не удалось получить ответ от сервиса."
+                            "error": str(tool_error)[:500]
                         }
 
                 call_results.append(
@@ -594,26 +530,27 @@ async def chat(body: ChatBody):
                 )
             )
 
+            logger.info("Gemini tool request completed")
+
             return {
                 "reply": followup.text or
                 "Сервисы ответили, но Gemini не сформировал текст."
             }
 
-        logger.info("Gemini request completed successfully")
+        logger.info("Gemini request completed")
 
         return {
             "reply": response.text or
             "Не удалось получить текстовый ответ."
         }
 
-    except Exception as e:
+    except Exception as error:
         logger.exception("GEMINI API ERROR")
 
         return JSONResponse(
             {
                 "reply": "Ошибка Gemini/API.",
-                "error": str(e)[:1000]
+                "error": str(error)[:1000]
             },
             status_code=500
         )
-```
