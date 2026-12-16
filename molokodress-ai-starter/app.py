@@ -11,7 +11,7 @@ from google.genai import types
 app = FastAPI(title="MOLOKODRESS AI")
 templates = Jinja2Templates(directory="templates")
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 ZERNIO_BASE = "https://zernio.com/api/v1"
 BUFFER_URL = "https://api.buffer.com"
 
