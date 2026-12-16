@@ -1,79 +1,96 @@
-def get_buffer_channels():
-    # Шаг 1. Получаем список организаций
-    organizations_query = """
-    query GetOrganizations {
-        account {
-            organizations {
-                id
-                name
-                ownerEmail
-            }
-        }
-    }
-    """
+"""MOLOKODRESS AI - FastAPI backend.
 
-    organizations_data = buffer_graphql(organizations_query)
+This version preserves the existing Gemini chat, Google Drive OAuth (PKCE),
+Zernio account lookup, and Buffer channel diagnostics. It does not publish,
+schedule, move, or archive social media content.
+"""
 
-    if not organizations_data or "error" in organizations_data:
-        return {
-            "organizations_error": organizations_data.get("error")
-            if isinstance(organizations_data, dict)
-            else str(organizations_data)
-        }
+from __future__ import annotations
 
-    organizations = (
-        organizations_data
-        .get("account", {})
-        .get("organizations", [])
-    )
+import json
+import logging
+import os
+import secrets
+import tempfile
+from pathlib import Path
+from typing import Any, Literal
 
-    if not organizations:
-        return {
-            "organizations": [],
-            "message": "Buffer не вернул доступных организаций."
-        }
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+from starlette.middleware.sessions import SessionMiddleware
 
-    # Шаг 2. Получаем каналы отдельно для каждой организации
-    result = []
+from google import genai
+from google.auth.transport.requests import Request as GoogleRequest
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import Flow
+from googleapiclient.discovery import build
 
-    for organization in organizations:
-        organization_id = organization["id"]
 
-        channels_query = f"""
-        query GetChannels {{
-            channels(input: {{
-                organizationId: "{organization_id}"
-            }}) {{
-                id
-                name
-                displayName
-                service
-                isQueuePaused
-            }}
-        }}
-        """
+# ---------------------------------------------------------------------------
+# Configuration and application setup
+# ---------------------------------------------------------------------------
 
-        channels_data = buffer_graphql(channels_query)
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger("molokodress")
 
-        if not channels_data or "error" in channels_data:
-            result.append({
-                "organization": organization["name"],
-                "organization_id": organization_id,
-                "error": (
-                    channels_data.get("error")
-                    if isinstance(channels_data, dict)
-                    else str(channels_data)
-                )
-            })
-            continue
+app = FastAPI(title="MOLOKODRESS AI")
 
-        result.append({
-            "organization": organization["name"],
-            "organization_id": organization_id,
-            "channels": channels_data.get("channels", [])
-        })
+SESSION_SECRET = os.getenv("SESSION_SECRET")
+if not SESSION_SECRET:
+    # Keeps the app bootable if the environment variable is missing, but OAuth
+    # sessions will not survive a process restart. Set SESSION_SECRET in Render.
+    logger.warning("SESSION_SECRET is not configured; using an ephemeral secret")
+    SESSION_SECRET = secrets.token_urlsafe(32)
 
-    return {
-        "organizations_count": len(organizations),
-        "results": result
-    }
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    same_site="lax",
+    https_only=True,
+    max_age=3600,
+)
+
+templates = Jinja2Templates(directory="templates")
+
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+ZERNIO_BASE = "https://zernio.com/api/v1"
+BUFFER_URL = "https://api.buffer.com"
+GOOGLE_SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
+TOKEN_PATH = Path(os.getenv("TOKEN_PATH", "/tmp/google_token.json"))
+HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+
+SYSTEM_INSTRUCTION = """
+Ты — SMM-помощник бренда MOLOKODRESS. Общайся с пользователем на русском.
+Тексты публикаций по запросу создавай на украинском.
+
+Распределение платформ:
+- Zernio: Threads и TikTok.
+- Buffer: YouTube Shorts и Pinterest.
+- Google Drive: исходные фото и видео.
+
+Пользовательские команды:
+- «Опубликуй N» означает публикацию ровно N материалов только при наличии
+  явно указанной платформы и после проверки доступных возможностей.
+- «Запланируй N» означает подготовку расписания, но не утверждай, что оно
+  создано, если сервер не получил подтверждение от API.
+
+ВАЖНО О ТЕКУЩЕЙ РЕАЛИЗАЦИИ:
+Сейчас доступны: Gemini-чат; проверка конфигурации подключений; чтение списка
+аккаунтов Zernio; чтение организаций и каналов Buffer; проверка статуса
+Google Drive; Google OAuth с PKCE и доступом только для чтения.
+Поиск и скачивание исходных медиа, резервирование файлов, загрузка медиа,
+создание/публикация/планирование постов и перенос файлов в архив в этой версии
+НЕ реализованы. Не имитируй эти действия и не говори, что они выполнены.
+YouTube Shorts linkage to a long video is also not implemented.
+
+Не раскрывай API-ключи, токены или секреты. Не проси пользователя присылать их.
+При диагностике опирайся только на переданные сервером фактические результаты.
+Если API вернул ошибку, сообщи её прямо, не придумывая причину.
+""".strip()
+
+
+# ---------------------------------------------------------------------------
+# Generic helpers
